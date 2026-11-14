@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+<!-- <!DOCTYPE html>
 <html lang="th">
 <head>
 <meta charset="UTF-8">
@@ -34,6 +34,105 @@ async function go(){
         if(q && q.data){ send(q.data); return; }
       }
       setTimeout(tick,120);
+    })();
+  }catch(e){ msg.textContent = 'เปิดกล้องไม่ได้: ' + e.name; }
+}
+function send(code){
+  done = true; stream && stream.getTracks().forEach(t=>t.stop());
+  if(window.opener && okOrigin){
+    window.opener.postMessage({type:'MTEASE_SCAN_RESULT', code}, ret);
+    msg.textContent = 'สแกนสำเร็จ'; setTimeout(()=>window.close(),400);
+  }else{ msg.textContent = 'อ่านได้: ' + code + ' (ส่งกลับระบบไม่ได้ ให้เปิดจากปุ่มในระบบ)'; }
+}
+go();
+</script>
+</body>
+</html> -->
+
+
+
+
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MTEase Scanner</title>
+<style>
+  body{margin:0;font-family:sans-serif;background:#0f172a;color:#fff;text-align:center}
+  video{width:100%;max-height:70vh;object-fit:contain;background:#000}
+  #msg{padding:12px;font-size:14px}
+  button{padding:10px 18px;border-radius:10px;border:0;background:#0f8a8a;color:#fff;font-weight:700}
+</style>
+</head>
+<body>
+<video id="v" autoplay muted playsinline></video>
+<div id="msg">กำลังเปิดกล้อง…</div>
+<button onclick="window.close()">ปิด</button>
+<script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js"></script>
+<script>
+const ret = new URLSearchParams(location.search).get('returnOrigin') || '';
+const okOrigin = /^https:\/\/([a-z0-9-]+\.)*(googleusercontent\.com|google\.com)$/.test(ret);
+const v = document.getElementById('v'), msg = document.getElementById('msg');
+const PROMPT = 'หันกล้องไปยังบาร์โค้ดหรือ QR Code ที่ต้องการสแกน';
+let stream, done = false, n = 0, bd = null, zx = null;
+
+/* Native BarcodeDetector (ถ้ามี) */
+async function initBD(){
+  try{
+    if(!('BarcodeDetector' in window)) return;
+    const sup = await BarcodeDetector.getSupportedFormats();
+    const f = ['qr_code','code_128','ean_13','ean_8','upc_a','upc_e','code_39'].filter(x => sup.includes(x));
+    if(f.length) bd = new BarcodeDetector({formats:f});
+  }catch(_){ bd = null; }
+}
+/* ZXing สำหรับบาร์โค้ด 1D */
+function zxDecode(canvas){
+  const Z = window.ZXing; if(!Z) return null;
+  try{
+    if(!zx){
+      const h = new Map();
+      h.set(Z.DecodeHintType.POSSIBLE_FORMATS,[Z.BarcodeFormat.CODE_128,Z.BarcodeFormat.EAN_13,Z.BarcodeFormat.EAN_8,Z.BarcodeFormat.UPC_A,Z.BarcodeFormat.UPC_E,Z.BarcodeFormat.CODE_39,Z.BarcodeFormat.QR_CODE]);
+      h.set(Z.DecodeHintType.TRY_HARDER,true);
+      zx = new Z.MultiFormatReader(); zx.setHints(h);
+    }
+    return zx.decode(new Z.BinaryBitmap(new Z.HybridBinarizer(new Z.HTMLCanvasElementLuminanceSource(canvas)))).getText();
+  }catch(_){ return null; }
+}
+
+async function go(){
+  try{
+    await initBD();
+    stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}}});
+    v.srcObject = stream; await v.play();
+    try{ // โฟกัสต่อเนื่อง
+      const tr = stream.getVideoTracks()[0], caps = tr.getCapabilities ? tr.getCapabilities() : {};
+      if(caps.focusMode && caps.focusMode.includes('continuous')) await tr.applyConstraints({advanced:[{focusMode:'continuous'}]});
+    }catch(_){}
+    msg.textContent = PROMPT;
+    const c = document.createElement('canvas'), x = c.getContext('2d',{willReadFrequently:true});
+    const t0 = Date.now();
+    (async function tick(){
+      if(done) return;
+      let hit = null;
+      if(v.videoWidth){
+        n++;
+        if(bd){ try{ const r = await bd.detect(v); if(r && r.length && r[0].rawValue) hit = r[0].rawValue; }catch(_){} }
+        if(!hit){
+          const k = Math.min(1, 1280/Math.max(v.videoWidth, v.videoHeight));
+          c.width = Math.round(v.videoWidth*k); c.height = Math.round(v.videoHeight*k);
+          x.drawImage(v,0,0,c.width,c.height);
+          if(typeof jsQR === 'function'){
+            const q = jsQR(x.getImageData(0,0,c.width,c.height).data, c.width, c.height, {inversionAttempts: n%3===0 ? 'attemptBoth' : 'dontInvert'});
+            if(q && q.data) hit = q.data;
+          }
+          if(!hit && !bd && n%2===0) hit = zxDecode(c);
+        }
+      }
+      if(hit){ send(hit); return; }
+      if(Date.now()-t0 > 20000) msg.textContent = PROMPT + ' · ลองถือให้ห่าง 15–25 ซม. และให้แสงพอ';
+      setTimeout(tick, 100);
     })();
   }catch(e){ msg.textContent = 'เปิดกล้องไม่ได้: ' + e.name; }
 }
